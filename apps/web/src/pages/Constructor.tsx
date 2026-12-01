@@ -52,6 +52,7 @@ export function ConstructorPage() {
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
   const [page, setPage] = useState(1);
+  const [onlySized, setOnlySized] = useState(true);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
@@ -84,11 +85,11 @@ export function ConstructorPage() {
 
   const categories = useQuery({ queryKey: ["catalog-categories"], queryFn: api.catalog.categories });
   const catalog = useQuery({
-    queryKey: ["catalog", search, category, page],
-    queryFn: () => api.catalog.variants({ search, category, page, limit: 30 }),
+    queryKey: ["catalog", search, category, onlySized, page],
+    queryFn: () => api.catalog.variants({ search, category, dimensions: onlySized, page, limit: 100 }),
   });
 
-  useEffect(() => setPage(1), [search, category]);
+  useEffect(() => setPage(1), [search, category, onlySized]);
 
   const dims = useMemo(() => {
     const map: DimsMap = new Map();
@@ -106,6 +107,7 @@ export function ConstructorPage() {
       }
     }
     for (const variant of catalog.data?.variants ?? []) {
+      if (!variant.widthMm || !variant.depthMm || !variant.heightMm) continue;
       map.set(variant.id, {
         wMm: variant.widthMm,
         dMm: variant.depthMm,
@@ -364,7 +366,7 @@ export function ConstructorPage() {
             Сохранить
           </button>
           <button type="button" className="btn-primary" onClick={() => void handleRender()} disabled={busy || status === "rendering" || status === "finalizing" || status === "done"}>
-            {status === "rendering" ? "Генерируем…" : "Сгенерировать 3D"}
+            {status === "rendering" ? "Генерируем…" : "Сгенерировать визуализацию"}
           </button>
         </div>
       </div>
@@ -379,8 +381,15 @@ export function ConstructorPage() {
 
       <div className="grid gap-4 xl:grid-cols-[290px_minmax(0,1fr)_330px]">
         <aside className="card max-h-[820px] overflow-auto p-4">
-          <h2 className="font-semibold">Каталог</h2>
+          <div className="flex items-baseline justify-between gap-2">
+            <h2 className="font-semibold">Каталог</h2>
+            <span className="text-xs text-neutral-500">{catalog.data?.total ?? "…"} товаров</span>
+          </div>
           <input className="input mt-3" placeholder="Поиск товара" value={search} onChange={(event) => setSearch(event.target.value)} />
+          <label className="mt-2 flex items-center gap-2 text-xs text-neutral-600">
+            <input type="checkbox" checked={onlySized} onChange={(event) => setOnlySized(event.target.checked)} />
+            Только с габаритами
+          </label>
           <select className="input mt-2" value={category} onChange={(event) => setCategory(event.target.value)}>
             <option value="">Все категории</option>
             {categories.data?.categories.map((row) => (
@@ -391,8 +400,10 @@ export function ConstructorPage() {
             {catalog.data?.variants.map((variant) => (
               <div
                 key={variant.id}
-                draggable
-                onDragStart={(event) => event.dataTransfer.setData("text/variant", variant.id)}
+                draggable={variant.hasDimensions}
+                onDragStart={(event) => {
+                  if (variant.hasDimensions) event.dataTransfer.setData("text/variant", variant.id);
+                }}
                 className="flex gap-2 rounded-xl border border-neutral-200 p-2 hover:border-brand"
               >
                 <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-neutral-100">
@@ -400,10 +411,17 @@ export function ConstructorPage() {
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="line-clamp-2 text-xs font-medium">{variant.name}</p>
-                  <p className="mt-0.5 text-[11px] text-neutral-500">{variant.widthMm}×{variant.depthMm}×{variant.heightMm} мм</p>
+                  <p className="mt-0.5 text-[11px] text-neutral-500">
+                    {variant.hasDimensions ? `${variant.widthMm}×${variant.depthMm}×${variant.heightMm} мм` : "размеры по запросу"}
+                  </p>
                   <div className="mt-1 flex items-center justify-between gap-1">
                     <span className="text-xs font-semibold">{money(variant.priceRub)}</span>
-                    <button type="button" className="rounded bg-brand px-2 py-1 text-[11px] font-semibold text-white" onClick={() => addVariant(variant)}>
+                    <button
+                      type="button"
+                      className="rounded bg-brand px-2 py-1 text-[11px] font-semibold text-white disabled:bg-neutral-300"
+                      disabled={!variant.hasDimensions}
+                      onClick={() => addVariant(variant)}
+                    >
                       +
                     </button>
                   </div>
@@ -415,8 +433,8 @@ export function ConstructorPage() {
           </div>
           <div className="mt-3 flex items-center justify-between text-sm">
             <button type="button" className="btn-ghost px-2 py-1" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>←</button>
-            <span className="text-neutral-500">{page} / {Math.max(1, Math.ceil((catalog.data?.total ?? 0) / 30))}</span>
-            <button type="button" className="btn-ghost px-2 py-1" disabled={page >= Math.ceil((catalog.data?.total ?? 0) / 30)} onClick={() => setPage((value) => value + 1)}>→</button>
+            <span className="text-neutral-500">{page} / {Math.max(1, Math.ceil((catalog.data?.total ?? 0) / 100))}</span>
+            <button type="button" className="btn-ghost px-2 py-1" disabled={page >= Math.ceil((catalog.data?.total ?? 0) / 100)} onClick={() => setPage((value) => value + 1)}>→</button>
           </div>
         </aside>
 
@@ -454,6 +472,12 @@ export function ConstructorPage() {
               }}
               onPlaceCamera={(x, y) => { updateCamera({ xMm: x, yMm: y }); setPlanMode("select"); }}
               onSelectCamera={setActiveCameraId}
+              onMoveCamera={(cameraId, x, y) => {
+                setCameras((value) => value.map((camera) => (camera.id === cameraId ? { ...camera, xMm: x, yMm: y } : camera)));
+              }}
+              onRotateCamera={(cameraId, yawDeg) => {
+                setCameras((value) => value.map((camera) => (camera.id === cameraId ? { ...camera, yawDeg } : camera)));
+              }}
             />
             <div className="mt-2 flex flex-wrap gap-2 text-xs text-neutral-500">
               <span>Сетка 10 мм</span>
@@ -464,14 +488,11 @@ export function ConstructorPage() {
             </div>
           </div>
 
-          <div className="grid gap-4 lg:grid-cols-2">
-            <div className="card p-4">
-              <h2 className="font-semibold">3D-каркас</h2>
-              <p className="mt-1 text-xs text-neutral-500">Именно этот кадр уйдёт нейросети как референс.</p>
-              <div className="mt-3">
-                {activeCamera ? <Scene3D ref={sceneRef} room={room} items={sceneItems} camera={activeCamera} /> : <p className="text-sm text-neutral-500">Добавьте камеру.</p>}
-              </div>
-            </div>
+          <div className="pointer-events-none fixed -left-[10000px] top-0 h-[800px] w-[1200px] overflow-hidden opacity-0" aria-hidden="true">
+            {activeCamera ? <Scene3D ref={sceneRef} room={room} items={sceneItems} camera={activeCamera} /> : null}
+          </div>
+
+          <div className="grid gap-4">
             <div className="card p-4">
               <h2 className="font-semibold">Камера</h2>
               {activeCamera ? (
@@ -489,7 +510,7 @@ export function ConstructorPage() {
                     <label className="text-xs text-neutral-500">Высота, мм<input className="input mt-1" type="number" value={activeCamera.heightMm} onChange={(event) => updateCamera({ heightMm: Number(event.target.value) })} /></label>
                   </div>
                   <label className="block text-xs text-neutral-500">Угол обзора {activeCamera.fovDeg}°<input className="mt-1 w-full" type="range" min={40} max={100} value={activeCamera.fovDeg} onChange={(event) => updateCamera({ fovDeg: Number(event.target.value) })} /></label>
-                  <p className="text-xs text-neutral-500">Нажмите «Камера» и кликните по плану, чтобы переставить.</p>
+                  <p className="text-xs text-neutral-500">Камеру можно перетаскивать по плану, а белой точкой — поворачивать. Или нажмите «Камера» и кликните по плану.</p>
                 </div>
               ) : <p className="mt-2 text-sm text-neutral-500">Нет камеры.</p>}
               <div className="mt-4 border-t border-neutral-200 pt-3">

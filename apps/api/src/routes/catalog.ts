@@ -23,15 +23,16 @@ catalogRouter.get("/variants", async (req, res, next) => {
   try {
     const search = String(req.query.search ?? "").trim();
     const category = String(req.query.category ?? "").trim();
-    const limit = Math.min(Math.max(Number(req.query.limit ?? 40), 1), 80);
+    const onlySized = req.query.dimensions !== "0";
+    const limit = Math.min(Math.max(Number(req.query.limit ?? 60), 1), 200);
     const page = Math.max(Number(req.query.page ?? 1), 1);
 
     const where = {
       isActive: true,
       priceRub: { gt: 0 },
-      widthMm: { not: null },
-      depthMm: { not: null },
-      heightMm: { not: null },
+      ...(onlySized
+        ? { widthMm: { not: null }, depthMm: { not: null }, heightMm: { not: null } }
+        : {}),
       ...(category
         ? {
             model: {
@@ -76,6 +77,7 @@ catalogRouter.get("/variants", async (req, res, next) => {
         widthMm: variant.widthMm,
         depthMm: variant.depthMm,
         heightMm: variant.heightMm,
+        hasDimensions: Boolean(variant.widthMm && variant.depthMm && variant.heightMm),
         color: variant.color,
         modelName: variant.model.name,
         category: variant.model.category.name,

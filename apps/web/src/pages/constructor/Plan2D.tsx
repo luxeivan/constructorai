@@ -17,12 +17,19 @@ type Props = {
   onDropVariant: (variantId: string, xMm: number, yMm: number) => void;
   onPlaceCamera: (xMm: number, yMm: number) => void;
   onSelectCamera: (id: string) => void;
+  onMoveCamera: (id: string, xMm: number, yMm: number) => void;
+  onRotateCamera: (id: string, yawDeg: number) => void;
 };
 
 export function Plan2D(props: Props) {
   const { room, items, dims, cameras, activeCamera, selectedId, mode, zoom } = props;
   const svgRef = useRef<SVGSVGElement>(null);
-  const dragRef = useRef<{ id: string; offsetX: number; offsetY: number; startX: number; startY: number } | null>(null);
+  const dragRef = useRef<
+    | { kind: "item"; id: string; offsetX: number; offsetY: number; startX: number; startY: number }
+    | { kind: "camera"; id: string; offsetX: number; offsetY: number }
+    | { kind: "rotate"; id: string }
+    | null
+  >(null);
 
   function point(event: { clientX: number; clientY: number }): { x: number; y: number } {
     const svg = svgRef.current;
@@ -43,6 +50,7 @@ export function Plan2D(props: Props) {
     props.onSelect(item.id);
     const p = point(event);
     dragRef.current = {
+      kind: "item",
       id: item.id,
       offsetX: p.x - item.xMm,
       offsetY: p.y - item.yMm,
@@ -56,11 +64,27 @@ export function Plan2D(props: Props) {
   function handleMove(event: React.PointerEvent) {
     const drag = dragRef.current;
     if (!drag) return;
+    const p = point(event);
+
+    if (drag.kind === "camera") {
+      const x = Math.min(Math.max(0, snap(p.x - drag.offsetX)), room.widthMm);
+      const y = Math.min(Math.max(0, snap(p.y - drag.offsetY)), room.depthMm);
+      props.onMoveCamera(drag.id, x, y);
+      return;
+    }
+
+    if (drag.kind === "rotate") {
+      const camera = cameras.find((row) => row.id === drag.id);
+      if (!camera) return;
+      const angle = (Math.atan2(p.x - camera.xMm, -(p.y - camera.yMm)) * 180) / Math.PI;
+      props.onRotateCamera(drag.id, Math.round(angle));
+      return;
+    }
+
     const item = items.find((row) => row.id === drag.id);
     const variant = item ? dims.get(item.variantId) : null;
     if (!item || !variant) return;
     const size = footprint(item, variant);
-    const p = point(event);
     const x = Math.min(Math.max(0, snap(p.x - drag.offsetX)), room.widthMm - size.w);
     const y = Math.min(Math.max(0, snap(p.y - drag.offsetY)), room.depthMm - size.d);
     props.onMoveItem(item.id, x, y);
@@ -70,10 +94,31 @@ export function Plan2D(props: Props) {
     const drag = dragRef.current;
     if (!drag) return;
     dragRef.current = null;
+    if (drag.kind !== "item") return;
     const item = items.find((row) => row.id === drag.id);
     if (!item) return;
     const problem = itemProblem(item, items, room, dims);
     if (problem) props.onMoveItem(item.id, drag.startX, drag.startY);
+  }
+
+  function handleCameraDown(event: React.PointerEvent, camera: Camera) {
+    event.stopPropagation();
+    props.onSelectCamera(camera.id);
+    const p = point(event);
+    dragRef.current = {
+      kind: "camera",
+      id: camera.id,
+      offsetX: p.x - camera.xMm,
+      offsetY: p.y - camera.yMm,
+    };
+    (event.currentTarget as Element).setPointerCapture(event.pointerId);
+  }
+
+  function handleRotateDown(event: React.PointerEvent, camera: Camera) {
+    event.stopPropagation();
+    props.onSelectCamera(camera.id);
+    dragRef.current = { kind: "rotate", id: camera.id };
+    (event.currentTarget as Element).setPointerCapture(event.pointerId);
   }
 
   function handleDrop(event: React.DragEvent) {
@@ -247,10 +292,27 @@ export function Plan2D(props: Props) {
             `${camera.xMm + Math.sin(left) * length},${camera.yMm - Math.cos(left) * length}`,
             `${camera.xMm + Math.sin(right) * length},${camera.yMm - Math.cos(right) * length}`,
           ].join(" ");
+          const handleX = camera.xMm + Math.sin(yaw) * 1150;
+          const handleY = camera.yMm - Math.cos(yaw) * 1150;
           return (
-            <g key={camera.id} onPointerDown={(event) => { event.stopPropagation(); props.onSelectCamera(camera.id); }}>
-              <polygon points={points} fill={active ? "#e62460" : "#94a3b8"} fillOpacity={0.18} />
-              <circle cx={camera.xMm} cy={camera.yMm} r={active ? 170 : 130} fill={active ? "#e62460" : "#64748b"} stroke="#ffffff" strokeWidth="20" />
+            <g key={camera.id}>
+              <polygon
+                points={points}
+                fill={active ? "#e62460" : "#94a3b8"}
+                fillOpacity={0.18}
+                pointerEvents="none"
+              />
+              <circle
+                cx={camera.xMm}
+                cy={camera.yMm}
+                r={active ? 180 : 140}
+                fill={active ? "#e62460" : "#64748b"}
+                stroke="#ffffff"
+                strokeWidth="22"
+                onPointerDown={(event) => handleCameraDown(event, camera)}
+                className="cursor-move"
+                data-camera-body={camera.id}
+              />
               <line
                 x1={camera.xMm}
                 y1={camera.yMm}
@@ -258,6 +320,18 @@ export function Plan2D(props: Props) {
                 y2={camera.yMm - Math.cos(yaw) * 900}
                 stroke="#ffffff"
                 strokeWidth="26"
+                pointerEvents="none"
+              />
+              <circle
+                cx={handleX}
+                cy={handleY}
+                r={110}
+                fill="#ffffff"
+                stroke={active ? "#e62460" : "#64748b"}
+                strokeWidth="28"
+                onPointerDown={(event) => handleRotateDown(event, camera)}
+                className="cursor-grab"
+                data-camera-rotate={camera.id}
               />
             </g>
           );

@@ -83,9 +83,10 @@ export type CatalogVariant = {
   name: string;
   article: string;
   priceRub: number;
-  widthMm: number;
-  depthMm: number;
-  heightMm: number;
+  widthMm: number | null;
+  depthMm: number | null;
+  heightMm: number | null;
+  hasDimensions: boolean;
   color: string | null;
   modelName: string;
   category: string;
@@ -190,10 +191,11 @@ export const api = {
 
   catalog: {
     categories: () => request<{ categories: Array<{ id: string; slug: string; name: string; parentId: string | null }> }>("/api/catalog/categories"),
-    variants: (params: { search?: string; category?: string; page?: number; limit?: number }) => {
+    variants: (params: { search?: string; category?: string; page?: number; limit?: number; dimensions?: boolean }) => {
       const query = new URLSearchParams();
       if (params.search) query.set("search", params.search);
       if (params.category) query.set("category", params.category);
+      query.set("dimensions", params.dimensions === false ? "0" : "1");
       query.set("page", String(params.page ?? 1));
       query.set("limit", String(params.limit ?? 40));
       return request<{ total: number; page: number; limit: number; variants: CatalogVariant[] }>(
