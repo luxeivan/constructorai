@@ -292,8 +292,8 @@ export function Plan2D(props: Props) {
             `${camera.xMm + Math.sin(left) * length},${camera.yMm - Math.cos(left) * length}`,
             `${camera.xMm + Math.sin(right) * length},${camera.yMm - Math.cos(right) * length}`,
           ].join(" ");
-          const handleX = camera.xMm + Math.sin(yaw) * 1150;
-          const handleY = camera.yMm - Math.cos(yaw) * 1150;
+          const handleX = Math.min(Math.max(150, camera.xMm + Math.sin(yaw) * 700), room.widthMm - 150);
+          const handleY = Math.min(Math.max(150, camera.yMm - Math.cos(yaw) * 700), room.depthMm - 150);
           return (
             <g key={camera.id}>
               <polygon
