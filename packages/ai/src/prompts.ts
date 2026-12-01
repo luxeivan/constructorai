@@ -125,7 +125,13 @@ export type ConstructorProduct = {
   dimensions: string;
   color: string;
   position: string;
+  viewSide: "слева" | "справа" | "по центру";
+  viewDepth: "ближе" | "дальше" | "средняя глубина";
+  distanceMm: number;
+  lateralMm: number;
+  screenPercent: number;
   hasReference: boolean;
+  referenceIndex?: number;
 };
 
 export function buildConstructorPrompt(input: {
@@ -138,22 +144,33 @@ export function buildConstructorPrompt(input: {
 }): string {
   const lines = input.products.map(
     (product) =>
-      `- куб №${product.boxNumber}, цвет ${product.color}: ${product.name} (арт. ${product.article}), габариты ${product.dimensions}, положение ${product.position}${product.hasReference ? ", есть фото-референс" : ""}`,
+      `- куб №${product.boxNumber}, цвет ${product.color}: ${product.name} (арт. ${product.article}), габариты ${product.dimensions}; на кадре — ${product.viewSide}, примерно ${product.screenPercent}% ширины кадра от левого края, ${product.viewDepth}, ${(product.distanceMm / 1000).toFixed(1)} м от камеры; план: ${product.position}${product.referenceIndex ? `, фото-референс №${product.referenceIndex}` : ""}`,
   );
 
-  const references = input.products.filter((product) => product.hasReference).map((product) => product.boxNumber);
+  const references = input.products
+    .filter((product) => product.referenceIndex)
+    .map((product) => `№${product.referenceIndex} — куб №${product.boxNumber}`)
+    .join(", ");
+  const leftToRight = [...input.products]
+    .sort((a, b) => a.lateralMm - b.lateralMm)
+    .map((product) => `№${product.boxNumber}`)
+    .join(", ");
 
   return [
     "На изображении — схематичная 3D-сцена помещения с цветными кубами.",
     "Замени каждый цветной куб на соответствующий товар из списка, сохранив его точное положение, размеры, ориентацию и высоту.",
     "Сохрани перспективу, камеру, геометрию помещения, пол, стены и проёмы без изменений.",
+    "Слева и справа считаются от камеры, то есть от зрителя. Не зеркаль изображение: куб, который на референсе слева, должен остаться слева, куб справа — справа. Не меняй объекты местами.",
+    `Порядок объектов на кадре слева направо: ${leftToRight}. Это жёсткое требование к композиции.`,
+    "Каждый куб превращается ровно в один товар. Не соединяй соседние кубы, не добавляй вторые столешницы, отростки, дополнительные секции, полки, подставки и любые детали, которых нет на фото-референсе товара.",
+    "Если товар угловой или Г-образный, сохрани его форму и ориентацию так, как он стоит в кубе; не разворачивай и не приставляй к нему вторую часть.",
     "Не переставляй объекты, не добавляй товары, которых нет в списке, не убирай кубы.",
     input.hasRoomPhoto
-      ? "Второе изображение — фотография помещения для освещения и материалов; фото товаров идут после неё в порядке перечисления товаров с пометкой «есть фото-референс»."
-      : "Фото-референсы товаров приложены после изображения сцены в порядке перечисления товаров с пометкой «есть фото-референс».",
+      ? `Второе изображение — фотография помещения для освещения. Далее фото товаров по номерам: ${references}.`
+      : `Фото товаров приложены после изображения сцены по номерам: ${references}.`, 
     `Помещение: ${input.room.widthMm}×${input.room.depthMm} мм, высота ${input.room.heightMm} мм.`,
     `Камера: ${input.camera.xMm},${input.camera.yMm} мм, поворот ${input.camera.yawDeg}°, высота ${input.camera.heightMm} мм, FOV ${input.camera.fovDeg}°.`,
-    `Проход ${input.passIndex + 1} из ${input.passCount}. В этом проходе фото-референсы есть для кубов: ${references.length ? references.join(", ") : "нет"}.`,
+    `Проход ${input.passIndex + 1} из ${input.passCount}. В этом проходе фото-референсы: ${references || "нет"}.`,
 
     "Стиль: фотореализм, промышленный интерьер, естественный свет, металл и нейтральные поверхности.",
     "Без людей, текста, логотипов и водяных знаков.",

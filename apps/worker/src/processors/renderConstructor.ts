@@ -55,6 +55,11 @@ export async function processRenderConstructor(input: {
 
   const layoutItems = layout?.items ?? [];
   const byVariant = new Map(selection.items.map((item) => [item.variantId, item]));
+  const yawRad = (camera.yawDeg * Math.PI) / 180;
+  const forwardX = Math.sin(yawRad);
+  const forwardY = -Math.cos(yawRad);
+  const rightX = Math.cos(yawRad);
+  const rightY = Math.sin(yawRad);
 
   const baseImage = { type: "base64" as const, data: toDataUrl(reference.buffer, reference.mime) };
   let roomPhoto: { type: "base64"; data: string } | undefined;
@@ -76,19 +81,20 @@ export async function processRenderConstructor(input: {
         where: { id: { in: pass.refVariantIds }, imageFileId: { not: null } },
         include: { imageFile: true },
       });
-      const refModelIds = new Set(refVariants.map((variant) => variant.modelId));
-      const productImages: Array<{ type: "base64"; data: string }> = [];
-      for (const variant of refVariants.slice(0, 8)) {
-        if (!variant.imageFile) continue;
+      const refPartByModel = new Map<string, { type: "base64"; data: string }>();
+      for (const variant of refVariants) {
+        if (!variant.imageFile || refPartByModel.has(variant.modelId)) continue;
         try {
           const image = await readFileById(variant.imageFileId!);
           const small = await smallJpeg(image.buffer, 420);
-          productImages.push({ type: "base64", data: toDataUrl(small.buffer, small.mime) });
+          refPartByModel.set(variant.modelId, { type: "base64", data: toDataUrl(small.buffer, small.mime) });
         } catch {
           // референс товара недоступен — работаем по описанию
         }
       }
 
+      const productImages: Array<{ type: "base64"; data: string }> = [];
+      const referenceSlots = new Map<string, number>();
       const products: ConstructorProduct[] = layoutItems.map((layoutItem) => {
         const item = byVariant.get(layoutItem.variantId);
         const variant = item?.variant;
@@ -96,6 +102,32 @@ export async function processRenderConstructor(input: {
           variant?.widthMm && variant.depthMm && variant.heightMm
             ? `${variant.widthMm}×${variant.depthMm}×${variant.heightMm}`
             : "по запросу";
+        const rotated = layoutItem.rotation === 90;
+        const width = variant?.widthMm && variant.depthMm ? (rotated ? variant.depthMm : variant.widthMm) : 0;
+        const depth = variant?.widthMm && variant.depthMm ? (rotated ? variant.widthMm : variant.depthMm) : 0;
+        const centerX = layoutItem.xMm + width / 2;
+        const centerY = layoutItem.yMm + depth / 2;
+        const dx = centerX - camera.xMm;
+        const dy = centerY - camera.yMm;
+        const lateral = dx * rightX + dy * rightY;
+        const forwardDepth = dx * forwardX + dy * forwardY;
+        const distance = Math.hypot(dx, dy);
+        const halfWidth = Math.max(1, forwardDepth) * Math.tan((camera.fovDeg * Math.PI) / 360);
+        const screenPercent = Math.min(98, Math.max(2, Math.round((0.5 + lateral / (2 * halfWidth)) * 100)));
+        const viewSide = Math.abs(lateral) < 250 ? "по центру" : lateral < 0 ? "слева" : "справа";
+        const viewDepth = distance < 2000 ? "ближе" : distance < 4000 ? "средняя глубина" : "дальше";
+        let referenceIndex: number | undefined;
+        const refPart = variant ? refPartByModel.get(variant.modelId) : undefined;
+        if (variant && refPart) {
+          const existingSlot = referenceSlots.get(variant.modelId);
+          if (existingSlot) {
+            referenceIndex = existingSlot;
+          } else if (productImages.length < 8) {
+            referenceIndex = productImages.length + 1;
+            referenceSlots.set(variant.modelId, referenceIndex);
+            productImages.push(refPart);
+          }
+        }
         return {
           boxNumber: layoutItem.label ?? 1,
           name: variant?.name ?? "Товар",
@@ -103,7 +135,13 @@ export async function processRenderConstructor(input: {
           dimensions: dims,
           color: layoutItem.color ?? "#888888",
           position: `x=${layoutItem.xMm} мм, y=${layoutItem.yMm} мм, поворот ${layoutItem.rotation}°`,
-          hasReference: variant ? refModelIds.has(variant.modelId) : false,
+          viewSide,
+          viewDepth,
+          distanceMm: Math.round(distance),
+          lateralMm: Math.round(lateral),
+          screenPercent,
+          hasReference: Boolean(referenceIndex),
+          referenceIndex,
         };
       });
 
