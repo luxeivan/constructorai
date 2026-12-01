@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@werstakoff/core";
 import type { Camera, LayoutItem } from "../../api";
 
 export type WallSide = "north" | "south" | "east" | "west";
@@ -13,6 +14,7 @@ export type Opening = {
 };
 
 export type RoomState = {
+  environmentId: EnvironmentId | "";
   widthMm: number;
   depthMm: number;
   heightMm: number;
@@ -134,6 +136,7 @@ export function nextSpot(
 
 export function defaultRoom(): RoomState {
   return {
+    environmentId: "",
     widthMm: 6000,
     depthMm: 4000,
     heightMm: 3000,

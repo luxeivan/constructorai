@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ENVIRONMENT_LIST } from "@werstakoff/core";
 import { api, type Camera, type CatalogVariant, type LayoutItem } from "../api";
 import { Scene3D, type Scene3DHandle, type SceneItem } from "./constructor/Scene3D";
 import { Plan2D } from "./constructor/Plan2D";
@@ -65,15 +66,20 @@ export function ConstructorPage() {
   useEffect(() => {
     if (!detail || initialized.current === detail.project.id) return;
     initialized.current = detail.project.id;
-    const features = (detail.room?.featuresJson ?? null) as { openings?: Opening[] } | null;
+    const features = (detail.room?.featuresJson ?? null) as { openings?: Opening[]; environmentId?: string } | null;
+    const savedEnvironment = detail.room?.roomType ?? features?.environmentId ?? "";
+    const environmentId = ENVIRONMENT_LIST.some((environment) => environment.id === savedEnvironment)
+      ? (savedEnvironment as RoomState["environmentId"])
+      : "";
     const nextRoom: RoomState = detail.room?.widthMm && detail.room.wallLengthMm && detail.room.heightMm
       ? {
+          environmentId,
           widthMm: detail.room.widthMm,
           depthMm: detail.room.wallLengthMm,
           heightMm: detail.room.heightMm,
           openings: features?.openings ?? defaultRoom().openings,
         }
-      : defaultRoom();
+      : { ...defaultRoom(), environmentId };
     setRoom(nextRoom);
     const layout = detail.selection?.layout;
     setItems(layout?.items ?? []);
@@ -263,6 +269,10 @@ export function ConstructorPage() {
   }
 
   async function save(): Promise<boolean> {
+    if (!room.environmentId) {
+      setMessage("Выберите тип помещения — это обязательно.");
+      return false;
+    }
     if (items.length === 0) {
       setMessage("Добавьте хотя бы один товар.");
       return false;
@@ -515,6 +525,26 @@ export function ConstructorPage() {
               ) : <p className="mt-2 text-sm text-neutral-500">Нет камеры.</p>}
               <div className="mt-4 border-t border-neutral-200 pt-3">
                 <h3 className="text-sm font-semibold">Помещение</h3>
+                <label className="mt-2 block text-xs text-neutral-500">
+                  Тип помещения <span className="text-accent">*</span>
+                  <select
+                    className={`input mt-1 ${room.environmentId ? "" : "border-red-300"}`}
+                    value={room.environmentId}
+                    onChange={(event) => setRoom((value) => ({ ...value, environmentId: event.target.value as RoomState["environmentId"] }))}
+                  >
+                    <option value="">Выберите окружение</option>
+                    {ENVIRONMENT_LIST.map((environment) => (
+                      <option key={environment.id} value={environment.id}>{environment.label}</option>
+                    ))}
+                  </select>
+                </label>
+                {room.environmentId ? (
+                  <p className="mt-1 text-[11px] text-neutral-500">
+                    {ENVIRONMENT_LIST.find((environment) => environment.id === room.environmentId)?.description}
+                  </p>
+                ) : (
+                  <p className="mt-1 text-[11px] text-red-600">Без типа помещения генерация недоступна.</p>
+                )}
                 <div className="mt-2 grid grid-cols-3 gap-2">
                   <label className="text-xs text-neutral-500">Ширина<input className="input mt-1" type="number" value={room.widthMm} onChange={(event) => setRoom((value) => ({ ...value, widthMm: Number(event.target.value) }))} /></label>
                   <label className="text-xs text-neutral-500">Глубина<input className="input mt-1" type="number" value={room.depthMm} onChange={(event) => setRoom((value) => ({ ...value, depthMm: Number(event.target.value) }))} /></label>

@@ -88,12 +88,13 @@ projectsRouter.put("/:id/room", async (req, res, next) => {
     const hasDoor = data.openings.some((opening) => opening.type === "door");
     const hasWindow = data.openings.some((opening) => opening.type === "window");
     const payload = {
+      roomType: data.environmentId,
       wallLengthMm: data.depthMm,
       widthMm: data.widthMm,
       heightMm: data.heightMm,
       hasDoor,
       hasWindow,
-      featuresJson: { constructor: true, openings: data.openings },
+      featuresJson: { constructor: true, environmentId: data.environmentId, openings: data.openings },
       confirmedByUser: true,
     };
 
@@ -547,6 +548,10 @@ projectsRouter.post("/:id/render", async (req, res, next) => {
         throw AppError.badRequest("Камера не найдена в сохранённой расстановке");
       }
 
+      const room = await prisma.projectRoom.findUnique({ where: { projectId: project.id } });
+      const roomFeatures = room?.featuresJson as { environmentId?: string } | null;
+      const environmentId = room?.roomType ?? roomFeatures?.environmentId ?? "workshop";
+
       const buffer = Buffer.from(match[1]!, "base64");
       if (buffer.length > 8 * 1024 * 1024) throw AppError.badRequest("3D-референс слишком большой");
       const file = await saveBuffer(`projects/${project.id}/references`, buffer, "image/png", "png");
@@ -593,6 +598,7 @@ projectsRouter.post("/:id/render", async (req, res, next) => {
         cameraId,
         referenceFileId: file.id,
         useRoomPhoto: Boolean(req.body?.useRoomPhoto),
+        environmentId,
         passes: groups.map((refVariantIds, passIndex) => ({ passIndex, refVariantIds })),
       });
       res.status(202).json({ status: "rendering", passes: groups.length });

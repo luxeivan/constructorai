@@ -1,4 +1,5 @@
 import { editConstructorScene, type ConstructorProduct } from "@werstakoff/ai";
+import { getEnvironment } from "@werstakoff/core";
 import { prisma } from "@werstakoff/db";
 import { publishProjectEvent } from "@werstakoff/queue";
 import { applyWatermark, readFileById, readPhoto, saveBuffer, setStatus, smallJpeg, toDataUrl } from "../lib.js";
@@ -28,9 +29,10 @@ export async function processRenderConstructor(input: {
   cameraId: string;
   referenceFileId: string;
   useRoomPhoto?: boolean;
+  environmentId?: string;
   passes: Array<{ passIndex: number; refVariantIds: string[] }>;
 }): Promise<void> {
-  const { projectId, selectionId, cameraId, referenceFileId, useRoomPhoto, passes } = input;
+  const { projectId, selectionId, cameraId, referenceFileId, useRoomPhoto, environmentId, passes } = input;
 
   const project = await prisma.project.findUnique({ where: { id: projectId }, select: { status: true } });
   if (!project || project.status === "done" || project.status === "finalizing") return;
@@ -52,6 +54,7 @@ export async function processRenderConstructor(input: {
   } | null;
   const camera = layout?.cameras?.find((item) => item.id === cameraId);
   if (!camera) throw new Error("Камера не найдена");
+  const environment = getEnvironment(environmentId ?? room.roomType);
 
   const layoutItems = layout?.items ?? [];
   const byVariant = new Map(selection.items.map((item) => [item.variantId, item]));
@@ -153,6 +156,7 @@ export async function processRenderConstructor(input: {
         products,
         room: { widthMm: room.widthMm, depthMm: room.wallLengthMm, heightMm: room.heightMm },
         camera,
+        environment,
         passIndex: pass.passIndex,
         passCount: passes.length,
         aspectRatio: "3:2",

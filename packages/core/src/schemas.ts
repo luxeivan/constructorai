@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ROOM_LIMITS } from "./constants.js";
+import { ENVIRONMENT_IDS } from "./environments.js";
 
 export const emailSchema = z
   .string()
@@ -284,6 +285,7 @@ export const openingSchema = z.object({
 });
 
 export const constructorRoomSchema = z.object({
+  environmentId: z.enum(ENVIRONMENT_IDS, { message: "Выберите тип помещения" }),
   widthMm: z.number().int().min(ROOM_LIMITS.minWallMm).max(ROOM_LIMITS.maxDimensionMm),
   depthMm: z.number().int().min(ROOM_LIMITS.minWidthMm).max(ROOM_LIMITS.maxDimensionMm),
   heightMm: z.number().int().min(ROOM_LIMITS.minHeightMm).max(ROOM_LIMITS.maxDimensionMm),

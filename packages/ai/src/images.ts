@@ -1,5 +1,6 @@
 import { assertBudget, withUsage } from "./budget.js";
 import { generateImage, estimateMediaCost, type ImagePart } from "./polza.js";
+import type { EnvironmentPreset } from "@werstakoff/core";
 import {
   CLEAN_ROOM_PROMPT,
   FINAL_RENDER_PROMPT,
@@ -102,6 +103,7 @@ export async function editConstructorScene(input: {
   products: ConstructorProduct[];
   room: { widthMm: number; depthMm: number; heightMm: number };
   camera: { xMm: number; yMm: number; yawDeg: number; heightMm: number; fovDeg: number };
+  environment?: EnvironmentPreset;
   passIndex: number;
   passCount: number;
   hasRoomPhoto?: boolean;
@@ -116,6 +118,7 @@ export async function editConstructorScene(input: {
     camera: input.camera,
     passIndex: input.passIndex,
     passCount: input.passCount,
+    environment: input.environment,
     hasRoomPhoto: input.hasRoomPhoto,
   });
 

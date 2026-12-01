@@ -101,6 +101,14 @@ export const Scene3D = forwardRef<Scene3DHandle, Props>(function Scene3D({ room,
     grid.position.set(room.widthMm / 2, 1, room.depthMm / 2);
     scene.add(grid);
 
+    const ceiling = new THREE.Mesh(
+      new THREE.PlaneGeometry(room.widthMm, room.depthMm),
+      new THREE.MeshStandardMaterial({ color: "#e8eaed", roughness: 1, side: THREE.DoubleSide }),
+    );
+    ceiling.rotation.x = Math.PI / 2;
+    ceiling.position.set(room.widthMm / 2, room.heightMm, room.depthMm / 2);
+    scene.add(ceiling);
+
     const wallMat = new THREE.MeshStandardMaterial({ color: "#f1f2f4", roughness: 0.9, side: THREE.DoubleSide });
     const thickness = 120;
     const height = room.heightMm;

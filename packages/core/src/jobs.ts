@@ -17,6 +17,7 @@ export type AiJobPayload =
       cameraId: string;
       referenceFileId: string;
       useRoomPhoto?: boolean;
+      environmentId?: string;
       passes: Array<{ passIndex: number; refVariantIds: string[] }>;
     };
 
