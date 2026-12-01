@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 
 const STATUS_LABELS: Record<string, string> = {
+  editor: "Редактор расстановки",
   draft: "Черновик",
   validating: "Проверяем фото",
   rejected: "Фото не подходит",
@@ -39,7 +40,7 @@ export function Account() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-2xl font-bold">Мои проекты</h1>
         <button type="button" className="btn-primary" onClick={() => create.mutate()} disabled={create.isPending}>
-          Новый подбор
+          Новый проект
         </button>
       </div>
 
@@ -47,7 +48,7 @@ export function Account() {
       {projects.data?.projects.length === 0 ? (
         <div className="card mt-8 text-center">
           <p className="font-semibold">Пока нет проектов</p>
-          <p className="mt-1 text-sm text-neutral-500">Загрузите фото помещения и начните подбор.</p>
+          <p className="mt-1 text-sm text-neutral-500">Соберите расстановку на плане и сгенерируйте визуализацию.</p>
         </div>
       ) : null}
 

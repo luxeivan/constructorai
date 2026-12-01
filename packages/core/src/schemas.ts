@@ -270,3 +270,52 @@ export const settingsSchema = z.object({
 });
 
 export type Settings = z.infer<typeof settingsSchema>;
+
+export const wallSideSchema = z.enum(["north", "south", "east", "west"]);
+
+export const openingSchema = z.object({
+  id: z.string().min(1).max(40),
+  type: z.enum(["door", "window"]),
+  wall: wallSideSchema,
+  offsetMm: z.number().int().min(0).max(30000),
+  widthMm: z.number().int().min(300).max(6000),
+  heightMm: z.number().int().min(300).max(3000).optional(),
+  sillMm: z.number().int().min(0).max(3000).optional(),
+});
+
+export const constructorRoomSchema = z.object({
+  widthMm: z.number().int().min(ROOM_LIMITS.minWallMm).max(ROOM_LIMITS.maxDimensionMm),
+  depthMm: z.number().int().min(ROOM_LIMITS.minWidthMm).max(ROOM_LIMITS.maxDimensionMm),
+  heightMm: z.number().int().min(ROOM_LIMITS.minHeightMm).max(ROOM_LIMITS.maxDimensionMm),
+  openings: z.array(openingSchema).max(12).default([]),
+});
+
+export const layoutItemSchema = z.object({
+  id: z.string().min(1).max(60),
+  variantId: z.string().uuid(),
+  xMm: z.number().int().min(0).max(ROOM_LIMITS.maxDimensionMm),
+  yMm: z.number().int().min(0).max(ROOM_LIMITS.maxDimensionMm),
+  rotation: z.union([z.literal(0), z.literal(90)]),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  label: z.number().int().min(1).max(99),
+});
+
+export const cameraSchema = z.object({
+  id: z.string().min(1).max(60),
+  xMm: z.number().int().min(0).max(ROOM_LIMITS.maxDimensionMm),
+  yMm: z.number().int().min(0).max(ROOM_LIMITS.maxDimensionMm),
+  yawDeg: z.number().min(-180).max(180),
+  heightMm: z.number().int().min(1200).max(2000),
+  fovDeg: z.number().int().min(40).max(100),
+});
+
+export const constructorLayoutSchema = z.object({
+  items: z.array(layoutItemSchema).max(120),
+  cameras: z.array(cameraSchema).min(1).max(12),
+  activeCameraId: z.string().min(1),
+});
+
+export type ConstructorRoom = z.infer<typeof constructorRoomSchema>;
+export type ConstructorLayout = z.infer<typeof constructorLayoutSchema>;
+export type LayoutItemInput = z.infer<typeof layoutItemSchema>;
+export type CameraInput = z.infer<typeof cameraSchema>;

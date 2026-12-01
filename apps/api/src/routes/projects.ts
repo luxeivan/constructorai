@@ -1,6 +1,6 @@
 import { Router } from "express";
 import multer from "multer";
-import { AppError, correctionSchema, projectChannel, roomDimensionsSchema, validateWizardAnswers, wizardAnswersSchema } from "@werstakoff/core";
+import { AppError, CONSTRUCTOR_MAX_PASSES, CONSTRUCTOR_MAX_REFS, constructorLayoutSchema, constructorRoomSchema, correctionSchema, projectChannel, roomDimensionsSchema, validateWizardAnswers, wizardAnswersSchema } from "@werstakoff/core";
 import { prisma } from "@werstakoff/db";
 import { createSubscriber, enqueueAiJob } from "@werstakoff/queue";
 import { deleteObject } from "@werstakoff/storage";
@@ -62,14 +62,185 @@ projectsRouter.get("/", async (req, res, next) => {
 projectsRouter.post("/", async (req, res, next) => {
   try {
     const user = currentUser(req);
+    const mode = req.body?.mode === "classic" ? "classic" : "constructor";
     const project = await prisma.project.create({
       data: {
         userId: user.id,
         title: `Проект от ${new Date().toLocaleDateString("ru-RU")}`,
-        status: "draft",
+        mode,
+        status: mode === "constructor" ? "editor" : "draft",
       },
     });
-    res.status(201).json({ project: { id: project.id, status: project.status } });
+    res.status(201).json({ project: { id: project.id, status: project.status, mode: project.mode } });
+  } catch (error) {
+    next(error);
+  }
+});
+
+projectsRouter.put("/:id/room", async (req, res, next) => {
+  try {
+    const user = currentUser(req);
+    const project = await getProject(String(req.params.id), user.id);
+    const data = constructorRoomSchema.parse(req.body);
+    if (!data.openings.some((opening) => opening.type === "door")) {
+      throw AppError.badRequest("Добавьте хотя бы одну дверь");
+    }
+    const hasDoor = data.openings.some((opening) => opening.type === "door");
+    const hasWindow = data.openings.some((opening) => opening.type === "window");
+    const payload = {
+      wallLengthMm: data.depthMm,
+      widthMm: data.widthMm,
+      heightMm: data.heightMm,
+      hasDoor,
+      hasWindow,
+      featuresJson: { constructor: true, openings: data.openings },
+      confirmedByUser: true,
+    };
+
+    const room = await prisma.projectRoom.upsert({
+      where: { projectId: project.id },
+      update: payload,
+      create: { projectId: project.id, ...payload },
+    });
+
+    if (project.status === "draft" || project.status === "failed") {
+      await prisma.project.update({ where: { id: project.id }, data: { status: "editor", error: null } });
+    }
+    res.json({ room });
+  } catch (error) {
+    next(error);
+  }
+});
+
+projectsRouter.put("/:id/layout", async (req, res, next) => {
+  try {
+    const user = currentUser(req);
+    const project = await getProject(String(req.params.id), user.id);
+    const data = constructorLayoutSchema.parse(req.body);
+
+    const room = await prisma.projectRoom.findUnique({ where: { projectId: project.id } });
+    if (!room || !room.widthMm || !room.wallLengthMm || !room.heightMm) {
+      throw AppError.badRequest("Сначала задайте размеры помещения");
+    }
+    if (data.items.length === 0) throw AppError.badRequest("Добавьте хотя бы один товар на план");
+    if (!data.cameras.some((camera) => camera.id === data.activeCameraId)) {
+      throw AppError.badRequest("Активная камера не найдена");
+    }
+
+    const variantIds = [...new Set(data.items.map((item) => item.variantId))];
+    const variants = await prisma.catalogVariant.findMany({
+      where: { id: { in: variantIds }, isActive: true, priceRub: { gt: 0 } },
+      include: { model: true },
+    });
+    if (variants.length !== variantIds.length) {
+      throw AppError.badRequest("Часть товаров недоступна. Обновите каталог.");
+    }
+    const byId = new Map(variants.map((variant) => [variant.id, variant]));
+
+    for (const item of data.items) {
+      const variant = byId.get(item.variantId);
+      if (!variant) throw AppError.badRequest("Товар не найден");
+      if (!variant.widthMm || !variant.depthMm || !variant.heightMm) {
+        throw AppError.badRequest(`У товара «${variant.name}» не заданы габариты`);
+      }
+      const rotated = item.rotation === 90;
+      const width = rotated ? variant.depthMm : variant.widthMm;
+      const depth = rotated ? variant.widthMm : variant.depthMm;
+      if (item.xMm + width > room.widthMm || item.yMm + depth > room.wallLengthMm) {
+        throw AppError.badRequest(`Товар «${variant.name}» выходит за границы помещения`);
+      }
+      if (variant.heightMm > room.heightMm) {
+        throw AppError.badRequest(`Товар «${variant.name}» выше потолка`);
+      }
+    }
+
+    const rects = data.items.map((item) => {
+      const variant = byId.get(item.variantId)!;
+      const rotated = item.rotation === 90;
+      return {
+        id: item.id,
+        name: variant.name,
+        x: item.xMm,
+        y: item.yMm,
+        w: rotated ? variant.depthMm! : variant.widthMm!,
+        d: rotated ? variant.widthMm! : variant.depthMm!,
+      };
+    });
+    const overlaps = (a: { x: number; y: number; w: number; d: number }, b: { x: number; y: number; w: number; d: number }) =>
+      a.x < b.x + b.w - 10 && a.x + a.w - 10 > b.x && a.y < b.y + b.d - 10 && a.y + a.d - 10 > b.y;
+    for (let i = 0; i < rects.length; i += 1) {
+      for (let j = i + 1; j < rects.length; j += 1) {
+        if (overlaps(rects[i]!, rects[j]!)) {
+          throw AppError.badRequest(`Товары «${rects[i]!.name}» и «${rects[j]!.name}» пересекаются`);
+        }
+      }
+    }
+
+    const features = room.featuresJson as { openings?: Array<{ type: string; wall: string; offsetMm: number; widthMm: number }> } | null;
+    for (const opening of features?.openings ?? []) {
+      if (opening.type !== "door") continue;
+      const depth = 600;
+      const zone =
+        opening.wall === "south"
+          ? { x: opening.offsetMm, y: room.wallLengthMm - depth, w: opening.widthMm, d: depth }
+          : opening.wall === "north"
+            ? { x: opening.offsetMm, y: 0, w: opening.widthMm, d: depth }
+            : opening.wall === "west"
+              ? { x: 0, y: opening.offsetMm, w: depth, d: opening.widthMm }
+              : { x: room.widthMm - depth, y: opening.offsetMm, w: depth, d: opening.widthMm };
+      for (const rect of rects) {
+        if (overlaps(rect, zone)) {
+          throw AppError.badRequest(`Товар «${rect.name}» перекрывает дверь: нужно 600 мм`);
+        }
+      }
+    }
+
+    let totalRub = 0;
+    for (const item of data.items) {
+      const variant = byId.get(item.variantId);
+      if (variant) totalRub += variant.priceRub;
+    }
+
+    const last = await prisma.projectSelection.findFirst({
+      where: { projectId: project.id },
+      orderBy: { version: "desc" },
+      select: { version: true },
+    });
+    const version = (last?.version ?? 0) + 1;
+
+    const selection = await prisma.projectSelection.create({
+      data: {
+        projectId: project.id,
+        version,
+        reason: version === 1 ? "initial" : "correction",
+        totalRub,
+        layoutJson: {
+          ...data,
+          schema: "constructor-v1",
+          room: { widthMm: room.widthMm, depthMm: room.wallLengthMm, heightMm: room.heightMm },
+        },
+        items: {
+          create: data.items.map((item) => {
+            const variant = byId.get(item.variantId)!;
+            return {
+              variantId: item.variantId,
+              qty: 1,
+              unitPriceRub: variant.priceRub,
+              positionJson: {
+                xMm: item.xMm,
+                yMm: item.yMm,
+                rotation: item.rotation,
+                color: item.color,
+                label: item.label,
+              },
+            };
+          }),
+        },
+      },
+    });
+
+    await prisma.project.update({ where: { id: project.id }, data: { status: "editor", error: null } });
+    res.json({ selection: { id: selection.id, version: selection.version, totalRub: selection.totalRub } });
   } catch (error) {
     next(error);
   }
@@ -146,6 +317,7 @@ projectsRouter.get("/:id", async (req, res, next) => {
       project: {
         id: full.id,
         title: full.title,
+        mode: full.mode,
         status: full.status,
         error: full.error,
         createdAt: full.createdAt,
@@ -193,12 +365,14 @@ projectsRouter.get("/:id", async (req, res, next) => {
             id: render.id,
             kind: render.kind,
             variantIndex: render.variantIndex,
+            meta: render.metaJson,
             url: fileUrl(render.fileId),
             approved: render.approved,
             createdAt: render.createdAt,
           })),
         ...full.renders
           .filter((render) => render.kind === "final")
+          .filter((render) => !render.selectionId || render.selectionId === selection?.id)
           .slice(0, 1)
           .map((render) => ({
             id: render.id,
@@ -256,6 +430,11 @@ projectsRouter.post("/:id/photo", upload.single("photo"), async (req, res, next)
         height: file.height,
       },
     });
+
+    if (project.mode === "constructor") {
+      res.status(201).json({ photo: { id: file.id, url: fileUrl(file.id) } });
+      return;
+    }
 
     await prisma.project.update({
       where: { id: project.id },
@@ -348,8 +527,77 @@ projectsRouter.post("/:id/render", async (req, res, next) => {
     const selection = await prisma.projectSelection.findFirst({
       where: { projectId: project.id },
       orderBy: { version: "desc" },
+      include: { items: true },
     });
     if (!selection) throw AppError.badRequest("Сначала подберите мебель");
+
+    if (project.mode === "constructor") {
+      if (project.status === "done" || project.status === "finalizing") {
+        throw AppError.badRequest("Заказ уже готов. Создайте новый проект, чтобы изменить расстановку.");
+      }
+      if (project.status === "rendering") throw AppError.badRequest("Генерация уже идёт");
+      const cameraId = String(req.body?.cameraId ?? "");
+      const reference = String(req.body?.referenceDataUrl ?? "");
+      if (!cameraId) throw AppError.badRequest("Выберите камеру");
+      const match = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(reference);
+      if (!match) throw AppError.badRequest("Не удалось получить 3D-референс. Попробуйте ещё раз.");
+
+      const layout = selection.layoutJson as { cameras?: Array<{ id: string }> } | null;
+      if (!layout?.cameras?.some((camera) => camera.id === cameraId)) {
+        throw AppError.badRequest("Камера не найдена в сохранённой расстановке");
+      }
+
+      const buffer = Buffer.from(match[1]!, "base64");
+      if (buffer.length > 8 * 1024 * 1024) throw AppError.badRequest("3D-референс слишком большой");
+      const file = await saveBuffer(`projects/${project.id}/references`, buffer, "image/png", "png");
+      await prisma.projectPhoto.create({
+        data: {
+          projectId: project.id,
+          kind: "reference",
+          fileId: file.id,
+          width: file.width,
+          height: file.height,
+        },
+      });
+
+      const variantIds = [...new Set(selection.items.map((item) => item.variantId))];
+      const variants = await prisma.catalogVariant.findMany({
+        where: { id: { in: variantIds } },
+        select: { id: true, modelId: true, imageFileId: true },
+      });
+      const modelOrder: string[] = [];
+      const refByModel = new Map<string, string>();
+      for (const variant of variants) {
+        if (!refByModel.has(variant.modelId)) {
+          modelOrder.push(variant.modelId);
+          if (variant.imageFileId) refByModel.set(variant.modelId, variant.id);
+        }
+      }
+      const withRefs = modelOrder.filter((modelId) => refByModel.has(modelId));
+      const groups: string[][] = [];
+      for (let index = 0; index < withRefs.length; index += CONSTRUCTOR_MAX_REFS) {
+        const chunk = withRefs.slice(index, index + CONSTRUCTOR_MAX_REFS);
+        groups.push(chunk.map((modelId) => refByModel.get(modelId)!));
+        if (groups.length >= CONSTRUCTOR_MAX_PASSES) break;
+      }
+      if (groups.length === 0) groups.push([]);
+
+      await prisma.projectRender.deleteMany({
+        where: { projectId: project.id, selectionId: selection.id, kind: "preview" },
+      });
+      await prisma.project.update({ where: { id: project.id }, data: { status: "rendering", error: null } });
+      await enqueueAiJob({
+        type: "render-constructor",
+        projectId: project.id,
+        selectionId: selection.id,
+        cameraId,
+        referenceFileId: file.id,
+        useRoomPhoto: Boolean(req.body?.useRoomPhoto),
+        passes: groups.map((refVariantIds, passIndex) => ({ passIndex, refVariantIds })),
+      });
+      res.status(202).json({ status: "rendering", passes: groups.length });
+      return;
+    }
 
     await prisma.project.update({ where: { id: project.id }, data: { status: "rendering", error: null } });
     await enqueueAiJob({
@@ -404,9 +652,44 @@ projectsRouter.post("/:id/approve", async (req, res, next) => {
       data: { approved: false },
     });
     await prisma.projectRender.update({ where: { id: render.id }, data: { approved: true } });
+
+    if (project.mode === "constructor") {
+      await prisma.project.update({ where: { id: project.id }, data: { status: "review", error: null } });
+      res.json({ status: "review", renderId: render.id });
+      return;
+    }
+
     await prisma.project.update({ where: { id: project.id }, data: { status: "finalizing", error: null } });
     await enqueueAiJob({ type: "finalize", projectId: project.id, renderId: render.id });
 
+    res.status(202).json({ status: "finalizing" });
+  } catch (error) {
+    next(error);
+  }
+});
+
+projectsRouter.post("/:id/finalize", async (req, res, next) => {
+  try {
+    const user = currentUser(req);
+    const project = await getProject(String(req.params.id), user.id);
+    if (project.status === "done") throw AppError.badRequest("Заказ уже готов");
+    if (project.status === "finalizing") throw AppError.badRequest("Финал уже готовится");
+    const renderId = req.body?.renderId ? String(req.body.renderId) : "";
+    const render = await prisma.projectRender.findFirst({
+      where: {
+        projectId: project.id,
+        kind: "preview",
+        ...(renderId ? { id: renderId } : { approved: true }),
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    if (!render) throw AppError.badRequest("Сначала утвердите вариант");
+    if (!render.approved) {
+      await prisma.projectRender.updateMany({ where: { projectId: project.id, kind: "preview" }, data: { approved: false } });
+      await prisma.projectRender.update({ where: { id: render.id }, data: { approved: true } });
+    }
+    await prisma.project.update({ where: { id: project.id }, data: { status: "finalizing", error: null } });
+    await enqueueAiJob({ type: "finalize", projectId: project.id, renderId: render.id });
     res.status(202).json({ status: "finalizing" });
   } catch (error) {
     next(error);

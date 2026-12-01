@@ -30,7 +30,10 @@ export async function processFinalize(input: { projectId: string; renderId: stri
   if (!project) throw new Error("Проект не найден");
 
   const room = await getRoom(projectId);
-  const preview = await readFileById(render.fileId);
+  const meta = render.metaJson as { rawFileId?: string } | null;
+  const preview = meta?.rawFileId
+    ? await readFileById(meta.rawFileId).catch(() => readFileById(render.fileId))
+    : await readFileById(render.fileId);
 
   const existingFinal = await prisma.projectRender.findFirst({
     where: { projectId, kind: "final", selectionId: render.selectionId },

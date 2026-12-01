@@ -8,3 +8,6 @@ build/
 data/*.local.json
 *.log
 .DS_Store
+
+dialogAi/
+*.tsbuildinfo

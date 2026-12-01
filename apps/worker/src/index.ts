@@ -12,6 +12,7 @@ import { processCorrect } from "./processors/correct.js";
 import { processFinalize } from "./processors/finalize.js";
 import { processImportCatalog } from "./processors/importCatalog.js";
 import { processRetention } from "./processors/retention.js";
+import { processRenderConstructor } from "./processors/renderConstructor.js";
 
 async function run(payload: AiJobPayload): Promise<void> {
   switch (payload.type) {
@@ -29,6 +30,9 @@ async function run(payload: AiJobPayload): Promise<void> {
       break;
     case "render":
       await processRender(payload);
+      break;
+    case "render-constructor":
+      await processRenderConstructor(payload);
       break;
     case "correct":
       await processCorrect(payload);

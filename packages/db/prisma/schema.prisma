@@ -65,6 +65,7 @@ model Project {
   id        String    @id @default(uuid()) @db.Uuid
   userId    String    @map("user_id") @db.Uuid
   title     String
+  mode      String    @default("classic")
   status    String    @default("draft")
   error     String?
   createdAt DateTime  @default(now()) @map("created_at")
@@ -179,6 +180,7 @@ model ProjectRender {
   prompt      String?
   model       String?
   costRub     Float    @default(0) @map("cost_rub")
+  metaJson    Json?    @map("meta_json")
   approved    Boolean  @default(false)
   createdAt   DateTime @default(now()) @map("created_at")
 

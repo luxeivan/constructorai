@@ -4,7 +4,7 @@ import { api } from "./api";
 import { Landing } from "./pages/Landing";
 import { Login } from "./pages/Login";
 import { Register } from "./pages/Register";
-import { ProjectPage } from "./pages/Project";
+import { ProjectSwitch } from "./pages/ProjectSwitch";
 import { Account } from "./pages/Account";
 import { Admin } from "./pages/Admin";
 
@@ -63,7 +63,7 @@ export function App() {
           <Route path="/" element={<Landing />} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
-          <Route path="/project/:id" element={<ProjectPage />} />
+          <Route path="/project/:id" element={<ProjectSwitch />} />
           <Route path="/account" element={<Account />} />
           <Route path="/admin" element={<Admin />} />
         </Routes>

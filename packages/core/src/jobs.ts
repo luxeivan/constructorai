@@ -9,7 +9,16 @@ export type AiJobPayload =
   | { type: "correct"; projectId: string; correctionId: string }
   | { type: "finalize"; projectId: string; renderId: string }
   | { type: "import-catalog"; options: { scrape: boolean; images: boolean } }
-  | { type: "retention" };
+  | { type: "retention" }
+  | {
+      type: "render-constructor";
+      projectId: string;
+      selectionId: string;
+      cameraId: string;
+      referenceFileId: string;
+      useRoomPhoto?: boolean;
+      passes: Array<{ passIndex: number; refVariantIds: string[] }>;
+    };
 
 export type ProjectEvent = {
   status: string;

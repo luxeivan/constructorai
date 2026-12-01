@@ -51,7 +51,7 @@ services:
       STORAGE_DIR: ${STORAGE_DIR:-/app/storage}
       MINIO_BUCKET: ${MINIO_BUCKET:-werstakoff}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8081}
-      AI_SESSION_BUDGET_RUB: ${AI_SESSION_BUDGET_RUB:-60}
+      AI_SESSION_BUDGET_RUB: ${AI_SESSION_BUDGET_RUB:-90}
       CATALOG_FILE: /app/items.json
     volumes:
       - storagedata:/app/storage
@@ -82,7 +82,7 @@ services:
       STORAGE_DRIVER: ${STORAGE_DRIVER:-fs}
       STORAGE_DIR: ${STORAGE_DIR:-/app/storage}
       MINIO_BUCKET: ${MINIO_BUCKET:-werstakoff}
-      AI_SESSION_BUDGET_RUB: ${AI_SESSION_BUDGET_RUB:-60}
+      AI_SESSION_BUDGET_RUB: ${AI_SESSION_BUDGET_RUB:-90}
       CATALOG_FILE: /app/items.json
     volumes:
       - storagedata:/app/storage

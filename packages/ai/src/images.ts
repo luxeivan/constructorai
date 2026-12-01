@@ -3,7 +3,9 @@ import { generateImage, estimateMediaCost, type ImagePart } from "./polza.js";
 import {
   CLEAN_ROOM_PROMPT,
   FINAL_RENDER_PROMPT,
+  buildConstructorPrompt,
   buildRenderPrompt,
+  type ConstructorProduct,
   type RenderProduct,
 } from "./prompts.js";
 
@@ -88,6 +90,53 @@ export async function renderFinal(input: {
         images: [input.previewImage],
       });
       return { result, costRub: result.costRub };
+    },
+  );
+}
+
+export async function editConstructorScene(input: {
+  projectId: string;
+  baseImage: ImagePart;
+  roomPhoto?: ImagePart;
+  productImages: ImagePart[];
+  products: ConstructorProduct[];
+  room: { widthMm: number; depthMm: number; heightMm: number };
+  camera: { xMm: number; yMm: number; yawDeg: number; heightMm: number; fovDeg: number };
+  passIndex: number;
+  passCount: number;
+  hasRoomPhoto?: boolean;
+  aspectRatio?: string;
+  seed?: number;
+}): Promise<{ buffer: Buffer; mime: string; costRub: number; prompt: string }> {
+  await assertBudget(input.projectId, estimateMediaCost(RENDER_MODEL, "1K"));
+
+  const prompt = buildConstructorPrompt({
+    products: input.products,
+    room: input.room,
+    camera: input.camera,
+    passIndex: input.passIndex,
+    passCount: input.passCount,
+    hasRoomPhoto: input.hasRoomPhoto,
+  });
+
+  const images: ImagePart[] = [
+    input.baseImage,
+    ...(input.roomPhoto ? [input.roomPhoto] : []),
+    ...input.productImages.slice(0, 8),
+  ];
+
+  return withUsage(
+    { projectId: input.projectId, step: "render_constructor", model: RENDER_MODEL },
+    async () => {
+      const result = await generateImage({
+        model: RENDER_MODEL,
+        prompt,
+        resolution: "1K",
+        aspectRatio: input.aspectRatio ?? "3:2",
+        images,
+        seed: input.seed,
+      });
+      return { result: { ...result, prompt }, costRub: result.costRub };
     },
   );
 }

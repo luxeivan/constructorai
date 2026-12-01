@@ -50,8 +50,51 @@ export type ProjectListItem = {
   orderId: string | null;
 };
 
+export type LayoutItem = {
+  id: string;
+  variantId: string;
+  xMm: number;
+  yMm: number;
+  rotation: 0 | 90;
+  color: string;
+  label: number;
+};
+
+export type Camera = {
+  id: string;
+  xMm: number;
+  yMm: number;
+  yawDeg: number;
+  heightMm: number;
+  fovDeg: number;
+};
+
+export type ConstructorLayout = {
+  schema?: string;
+  items: LayoutItem[];
+  cameras: Camera[];
+  activeCameraId: string;
+  room?: { widthMm: number; depthMm: number; heightMm: number };
+};
+
+export type CatalogVariant = {
+  id: string;
+  modelId: string;
+  name: string;
+  article: string;
+  priceRub: number;
+  widthMm: number;
+  depthMm: number;
+  heightMm: number;
+  color: string | null;
+  modelName: string;
+  category: string;
+  categorySlug: string;
+  imageUrl: string | null;
+};
+
 export type ProjectDetails = {
-  project: { id: string; title: string; status: string; error: string | null; createdAt: string; updatedAt: string };
+  project: { id: string; title: string; mode: string; status: string; error: string | null; createdAt: string; updatedAt: string };
   photos: Array<{ id: string; kind: string; url: string | null; width: number | null; height: number | null }>;
   room: {
     roomType: string | null;
@@ -68,7 +111,7 @@ export type ProjectDetails = {
     id: string;
     version: number;
     totalRub: number;
-    layout: { hint?: string; fillRatio?: number; warnings?: string[] } | null;
+    layout: (ConstructorLayout & { hint?: string; fillRatio?: number; warnings?: string[] }) | null;
     items: Array<{
       id: string;
       variantId: string;
@@ -84,7 +127,15 @@ export type ProjectDetails = {
       imageUrl: string | null;
     }>;
   } | null;
-  renders: Array<{ id: string; kind: string; variantIndex: number; url: string | null; approved: boolean; createdAt: string }>;
+  renders: Array<{
+    id: string;
+    kind: string;
+    variantIndex: number;
+    meta: Record<string, unknown> | null;
+    url: string | null;
+    approved: boolean;
+    createdAt: string;
+  }>;
   corrections: Array<{ id: string; text: string; createdAt: string }>;
   order: {
     id: string;
@@ -110,19 +161,46 @@ export const api = {
   uploadPhoto: (id: string, file: File) => {
     const form = new FormData();
     form.append("photo", file);
-    return request<{ status: string }>(`/api/projects/${id}/photo`, { method: "POST", body: form });
+    return request<{ status?: string; photo?: { id: string; url: string | null } }>(`/api/projects/${id}/photo`, {
+      method: "POST",
+      body: form,
+    });
   },
   dimensions: (id: string, body: Record<string, unknown>) =>
     request<{ status: string }>(`/api/projects/${id}/dimensions`, { method: "POST", body: JSON.stringify(body) }),
   wizard: (id: string, answers: Record<string, unknown>) =>
     request<{ status: string }>(`/api/projects/${id}/wizard`, { method: "POST", body: JSON.stringify(answers) }),
   render: (id: string) => request<{ status: string }>(`/api/projects/${id}/render`, { method: "POST" }),
+  saveRoom: (id: string, body: Record<string, unknown>) =>
+    request<{ room: Record<string, unknown> }>(`/api/projects/${id}/room`, { method: "PUT", body: JSON.stringify(body) }),
+  saveLayout: (id: string, body: Record<string, unknown>) =>
+    request<{ selection: { id: string; version: number; totalRub: number } }>(`/api/projects/${id}/layout`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  renderConstructor: (id: string, body: { cameraId: string; referenceDataUrl: string; useRoomPhoto?: boolean }) =>
+    request<{ status: string; passes: number }>(`/api/projects/${id}/render`, { method: "POST", body: JSON.stringify(body) }),
+  finalize: (id: string) => request<{ status: string }>(`/api/projects/${id}/finalize`, { method: "POST" }),
   correct: (id: string, text: string) =>
     request<{ status: string }>(`/api/projects/${id}/corrections`, { method: "POST", body: JSON.stringify({ text }) }),
   approve: (id: string, renderId: string) =>
     request<{ status: string }>(`/api/projects/${id}/approve`, { method: "POST", body: JSON.stringify({ renderId }) }),
 
   orders: () => request<{ orders: Array<Record<string, unknown>> }>("/api/orders"),
+
+  catalog: {
+    categories: () => request<{ categories: Array<{ id: string; slug: string; name: string; parentId: string | null }> }>("/api/catalog/categories"),
+    variants: (params: { search?: string; category?: string; page?: number; limit?: number }) => {
+      const query = new URLSearchParams();
+      if (params.search) query.set("search", params.search);
+      if (params.category) query.set("category", params.category);
+      query.set("page", String(params.page ?? 1));
+      query.set("limit", String(params.limit ?? 40));
+      return request<{ total: number; page: number; limit: number; variants: CatalogVariant[] }>(
+        `/api/catalog/variants?${query.toString()}`,
+      );
+    },
+  },
 
   admin: {
     me: () => request<{ admin: { id: string; login: string } | null }>("/api/admin/me"),
