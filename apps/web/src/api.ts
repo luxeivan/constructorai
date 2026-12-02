@@ -94,6 +94,41 @@ export type CatalogVariant = {
   imageUrl: string | null;
 };
 
+export type ProjectDebug = {
+  project: { id: string; status: string; error: string | null };
+  room: ProjectDetails["room"];
+  environment: { id: string; label: string; description: string; prompt: string };
+  selection: { id: string; version: number; layout: ConstructorLayout | null } | null;
+  camera: Camera | null;
+  reference: { url: string | null; createdAt: string } | null;
+  roomPhoto: { url: string | null; createdAt: string } | null;
+  passes: Array<{
+    passIndex: number;
+    cameraId: string | null;
+    prompt: string | null;
+    productRefs: Array<{ variantId: string; name: string; article: string; modelName: string; imageUrl: string | null }>;
+    render: {
+      id: string;
+      url: string | null;
+      rawUrl: string | null;
+      model: string | null;
+      costRub: number;
+      createdAt: string;
+      meta: Record<string, unknown> | null;
+    };
+  }>;
+  jobs: Array<{
+    id: string;
+    status: string;
+    attempts: number;
+    error: string | null;
+    payload: unknown;
+    result: unknown;
+    createdAt: string;
+    finishedAt: string | null;
+  }>;
+};
+
 export type ProjectDetails = {
   project: { id: string; title: string; mode: string; status: string; error: string | null; createdAt: string; updatedAt: string };
   photos: Array<{ id: string; kind: string; url: string | null; width: number | null; height: number | null }>;
@@ -159,6 +194,7 @@ export const api = {
   projects: () => request<{ projects: ProjectListItem[] }>("/api/projects"),
   createProject: () => request<{ project: { id: string; status: string } }>("/api/projects", { method: "POST" }),
   project: (id: string) => request<ProjectDetails>(`/api/projects/${id}`),
+  projectDebug: (id: string) => request<ProjectDebug>(`/api/projects/${id}/debug`),
   uploadPhoto: (id: string, file: File) => {
     const form = new FormData();
     form.append("photo", file);

@@ -56,12 +56,21 @@ export function ConstructorPage() {
   const [onlySized, setOnlySized] = useState(true);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [show3d, setShow3d] = useState(true);
+  const [showDebug, setShowDebug] = useState(true);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [useRoomPhoto, setUseRoomPhoto] = useState(false);
   const [past, setPast] = useState<LayoutItem[][]>([]);
   const [future, setFuture] = useState<LayoutItem[][]>([]);
   const initialized = useRef<string | null>(null);
   const sceneRef = useRef<Scene3DHandle>(null);
+
+  const debugQuery = useQuery({
+    queryKey: ["project-debug", id],
+    queryFn: () => api.projectDebug(id),
+    enabled: Boolean(id) && showDebug,
+    refetchInterval: detail?.project.status === "rendering" ? 5000 : false,
+  });
 
   useEffect(() => {
     if (!detail || initialized.current === detail.project.id) return;
@@ -498,8 +507,115 @@ export function ConstructorPage() {
             </div>
           </div>
 
-          <div className="pointer-events-none fixed -left-[10000px] top-0 h-[800px] w-[1200px] overflow-hidden opacity-0" aria-hidden="true">
-            {activeCamera ? <Scene3D ref={sceneRef} room={room} items={sceneItems} camera={activeCamera} /> : null}
+          <div className="card p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-semibold">3D-каркас — референс для AI</h2>
+                <p className="mt-1 text-xs text-neutral-500">Именно этот кадр уходит в нейросеть вместе с промптом и фото товаров.</p>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-neutral-600">
+                <input type="checkbox" checked={show3d} onChange={(event) => setShow3d(event.target.checked)} />
+                Показывать сцену
+              </label>
+            </div>
+            <div className={show3d ? "mt-3 overflow-hidden rounded-xl border border-neutral-200 bg-neutral-100" : "pointer-events-none fixed -left-[10000px] top-0 h-[800px] w-[1200px] overflow-hidden opacity-0"} aria-hidden={!show3d}>
+              {activeCamera ? <Scene3D ref={sceneRef} room={room} items={sceneItems} camera={activeCamera} /> : <p className="p-4 text-sm text-neutral-500">Нет камеры.</p>}
+            </div>
+            {!show3d ? <p className="mt-2 text-xs text-neutral-500">Сцена скрыта, но кадр всё равно будет отправлен в AI.</p> : null}
+          </div>
+
+          {showDebug ? (
+            <div className="card p-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2 className="font-semibold">Отладка AI</h2>
+                  <p className="mt-1 text-xs text-neutral-500">Что реально улетает в нейросеть: промпт, 3D-кадр, фото-референсы товаров и результаты.</p>
+                </div>
+                <button type="button" className="btn-ghost px-2 py-1 text-xs" onClick={() => void queryClient.invalidateQueries({ queryKey: ["project-debug", id] })}>
+                  Обновить
+                </button>
+              </div>
+              {debugQuery.isLoading ? <p className="mt-3 text-sm text-neutral-500">Загружаем данные отладки…</p> : null}
+              {debugQuery.isError ? <p className="mt-3 text-sm text-red-600">Не удалось загрузить данные отладки.</p> : null}
+              {debugQuery.data ? (
+                <div className="mt-3 space-y-4">
+                  <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-xs text-neutral-700">
+                    <p><span className="font-semibold">Окружение:</span> {debugQuery.data.environment.label} ({debugQuery.data.environment.id})</p>
+                    <p className="mt-1">{debugQuery.data.environment.prompt}</p>
+                    {debugQuery.data.camera ? (
+                      <p className="mt-1">
+                        <span className="font-semibold">Камера:</span> X {debugQuery.data.camera.xMm} мм · Y {debugQuery.data.camera.yMm} мм · {debugQuery.data.camera.yawDeg}° · высота {debugQuery.data.camera.heightMm} мм · FOV {debugQuery.data.camera.fovDeg}°
+                      </p>
+                    ) : null}
+                  </div>
+
+                  <div className="grid gap-3 md:grid-cols-3">
+                    <figure className="rounded-xl border border-neutral-200 p-2">
+                      {debugQuery.data.reference?.url ? <img src={debugQuery.data.reference.url} alt="3D-референс" className="w-full rounded-lg bg-neutral-100" /> : <div className="flex h-36 items-center justify-center rounded-lg bg-neutral-100 text-xs text-neutral-500">3D-кадр появится после генерации</div>}
+                      <figcaption className="mt-2 text-xs text-neutral-500">3D-кадр, отправленный в AI последним.</figcaption>
+                    </figure>
+                    <figure className="rounded-xl border border-neutral-200 p-2">
+                      {debugQuery.data.roomPhoto?.url ? <img src={debugQuery.data.roomPhoto.url} alt="Фото помещения" className="w-full rounded-lg bg-neutral-100 object-contain" /> : <div className="flex h-36 items-center justify-center rounded-lg bg-neutral-100 px-2 text-center text-xs text-neutral-500">Фото помещения не приложено — AI строит окружение по пресету</div>}
+                      <figcaption className="mt-2 text-xs text-neutral-500">Фото помещения (опционально).</figcaption>
+                    </figure>
+                    <div className="rounded-xl border border-neutral-200 p-3 text-xs text-neutral-600">
+                      <p className="font-semibold text-neutral-900">Как читать отладку</p>
+                      <p className="mt-1">В промпт уходят: размеры помещения, позиция камеры, список товаров с номерами, стороной кадра и расстоянием, тип окружения и фото товаров.</p>
+                      <p className="mt-2">Если на 3D-кадре куб стоит не там — ошибка в плане или камере. Если куб на месте, а товар стоит иначе — ошибка в промпте или модели.</p>
+                    </div>
+                  </div>
+
+                  {debugQuery.data.passes.length === 0 ? (
+                    <p className="text-sm text-neutral-500">Генераций ещё не было. Сначала нажмите «Сгенерировать визуализацию».</p>
+                  ) : null}
+
+                  {debugQuery.data.passes.map((pass) => (
+                    <details key={pass.passIndex} open className="rounded-xl border border-neutral-200 p-3">
+                      <summary className="cursor-pointer text-sm font-semibold">Проход {pass.passIndex + 1}</summary>
+                      <div className="mt-3 grid gap-3 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-500">Промпт</h3>
+                            <button type="button" className="text-[11px] text-brand underline" onClick={() => void navigator.clipboard.writeText(pass.prompt ?? "")}>Копировать</button>
+                          </div>
+                          <pre className="mt-1 max-h-80 overflow-auto whitespace-pre-wrap rounded-lg bg-neutral-950 p-3 text-[11px] leading-relaxed text-neutral-100">{pass.prompt ?? "Промпт не сохранён"}</pre>
+                        </div>
+                        <div className="space-y-3">
+                          <div>
+                            <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-500">Фото товаров ({pass.productRefs.length})</h3>
+                            <div className="mt-1 grid grid-cols-2 gap-2">
+                              {pass.productRefs.map((ref) => (
+                                <figure key={ref.variantId} className="rounded-lg border border-neutral-200 p-1">
+                                  {ref.imageUrl ? <img src={ref.imageUrl} alt={ref.name} className="h-20 w-full rounded object-contain" /> : null}
+                                  <figcaption className="mt-1 line-clamp-2 text-[10px] text-neutral-500">{ref.name}<br />{ref.article}</figcaption>
+                                </figure>
+                              ))}
+                              {pass.productRefs.length === 0 ? <p className="text-xs text-neutral-500">Фото товаров нет.</p> : null}
+                            </div>
+                          </div>
+                          <div>
+                            <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-500">Результат нейросети</h3>
+                            {pass.render.url ? <img src={pass.render.url} alt={`Проход ${pass.passIndex + 1}`} className="mt-1 w-full rounded-lg" /> : null}
+                            <p className="mt-1 text-[11px] text-neutral-500">{pass.render.model ?? "модель"} · {pass.render.costRub.toFixed(2)} ₽{pass.render.rawUrl ? <a href={pass.render.rawUrl} target="_blank" rel="noreferrer" className="ml-2 text-brand underline">raw без водомарки</a> : null}</p>
+                          </div>
+                        </div>
+                      </div>
+                    </details>
+                  ))}
+
+                  <details className="rounded-xl border border-neutral-200 p-3">
+                    <summary className="cursor-pointer text-xs font-semibold text-neutral-600">JSON расстановки и задач worker</summary>
+                    <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap rounded-lg bg-neutral-100 p-3 text-[10px] text-neutral-700">{JSON.stringify({ layout: debugQuery.data.selection?.layout, jobs: debugQuery.data.jobs }, null, 2)}</pre>
+                  </details>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div className="flex justify-end">
+            <button type="button" className="text-xs text-neutral-500 underline" onClick={() => setShowDebug((value) => !value)}>
+              {showDebug ? "Скрыть отладку AI" : "Показать отладку AI"}
+            </button>
           </div>
 
           <div className="grid gap-4">

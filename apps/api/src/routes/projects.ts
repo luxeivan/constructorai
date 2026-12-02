@@ -1,6 +1,6 @@
 import { Router } from "express";
 import multer from "multer";
-import { AppError, CONSTRUCTOR_MAX_PASSES, CONSTRUCTOR_MAX_REFS, constructorLayoutSchema, constructorRoomSchema, correctionSchema, projectChannel, roomDimensionsSchema, validateWizardAnswers, wizardAnswersSchema } from "@werstakoff/core";
+import { AppError, CONSTRUCTOR_MAX_PASSES, CONSTRUCTOR_MAX_REFS, constructorLayoutSchema, constructorRoomSchema, correctionSchema, getEnvironment, projectChannel, roomDimensionsSchema, validateWizardAnswers, wizardAnswersSchema } from "@werstakoff/core";
 import { prisma } from "@werstakoff/db";
 import { createSubscriber, enqueueAiJob } from "@werstakoff/queue";
 import { deleteObject } from "@werstakoff/storage";
@@ -278,6 +278,133 @@ projectsRouter.delete("/:id", async (req, res, next) => {
     }
 
     res.status(204).end();
+  } catch (error) {
+    next(error);
+  }
+});
+
+projectsRouter.get("/:id/debug", async (req, res, next) => {
+  try {
+    const user = currentUser(req);
+    const project = await getProject(String(req.params.id), user.id);
+
+    const full = await prisma.project.findUnique({
+      where: { id: project.id },
+      include: {
+        room: true,
+        photos: { where: { kind: { in: ["reference", "original"] } }, orderBy: { createdAt: "desc" }, take: 20 },
+        selections: {
+          orderBy: { version: "desc" },
+          take: 1,
+          include: {
+            items: { include: { variant: { include: { imageFile: true, model: true } } } },
+          },
+        },
+        renders: { where: { kind: "preview" }, orderBy: { createdAt: "desc" }, take: 12 },
+        aiJobs: { where: { type: "render-constructor" }, orderBy: { createdAt: "desc" }, take: 5 },
+      },
+    });
+    if (!full) throw AppError.notFound("Проект не найден");
+
+    const selection = full.selections[0];
+    const referencePhoto = full.photos.find((photo) => photo.kind === "reference");
+    const originalPhoto = full.photos.find((photo) => photo.kind === "original");
+    const layout = selection?.layoutJson as {
+      items?: unknown[];
+      cameras?: Array<{ id: string; xMm: number; yMm: number; yawDeg: number; heightMm: number; fovDeg: number }>;
+      activeCameraId?: string;
+    } | null;
+    const roomFeatures = full.room?.featuresJson as { environmentId?: string } | null;
+    const environment = getEnvironment(full.room?.roomType ?? roomFeatures?.environmentId);
+
+    const latestByPass = new Map<number, (typeof full.renders)[number]>();
+    for (const render of full.renders) {
+      if (selection && render.selectionId && render.selectionId !== selection.id) continue;
+      const meta = render.metaJson as { passIndex?: number } | null;
+      const passIndex = Number(meta?.passIndex ?? render.variantIndex);
+      if (!latestByPass.has(passIndex)) latestByPass.set(passIndex, render);
+    }
+    const renderRows = [...latestByPass.entries()].sort(([a], [b]) => a - b);
+    const latestMeta = renderRows[0]?.[1]?.metaJson as { cameraId?: string } | null;
+    const camera =
+      layout?.cameras?.find((item) => item.id === latestMeta?.cameraId) ??
+      layout?.cameras?.find((item) => item.id === layout.activeCameraId) ??
+      layout?.cameras?.[0] ??
+      null;
+
+    const refIds = new Set<string>();
+    for (const [, render] of renderRows) {
+      const meta = render.metaJson as { refVariantIds?: string[] } | null;
+      for (const id of meta?.refVariantIds ?? []) refIds.add(id);
+    }
+    const variants = refIds.size
+      ? await prisma.catalogVariant.findMany({
+          where: { id: { in: [...refIds] } },
+          include: { imageFile: true, model: true },
+        })
+      : [];
+    const variantMap = new Map(variants.map((variant) => [variant.id, variant]));
+
+    const rawFileIds = renderRows
+      .map(([, render]) => (render.metaJson as { rawFileId?: string } | null)?.rawFileId)
+      .filter((id): id is string => Boolean(id));
+    const rawFiles = rawFileIds.length
+      ? await prisma.fileObject.findMany({ where: { id: { in: rawFileIds } } })
+      : [];
+    const rawFileMap = new Map(rawFiles.map((file) => [file.id, file]));
+
+    res.json({
+      project: { id: full.id, status: full.status, error: full.error },
+      room: full.room,
+      environment,
+      selection: selection ? { id: selection.id, version: selection.version, layout } : null,
+      camera,
+      reference: referencePhoto
+        ? { url: fileUrl(referencePhoto.fileId), createdAt: referencePhoto.createdAt }
+        : null,
+      roomPhoto: originalPhoto
+        ? { url: fileUrl(originalPhoto.fileId), createdAt: originalPhoto.createdAt }
+        : null,
+      passes: renderRows.map(([passIndex, render]) => {
+        const meta = render.metaJson as { refVariantIds?: string[]; rawFileId?: string; cameraId?: string } | null;
+        const rawFile = meta?.rawFileId ? rawFileMap.get(meta.rawFileId) : undefined;
+        return {
+          passIndex,
+          cameraId: meta?.cameraId ?? null,
+          prompt: render.prompt,
+          productRefs: (meta?.refVariantIds ?? []).flatMap((variantId) => {
+            const variant = variantMap.get(variantId);
+            if (!variant) return [];
+            return [{
+              variantId,
+              name: variant.name,
+              article: variant.article,
+              modelName: variant.model.name,
+              imageUrl: fileUrl(variant.imageFileId),
+            }];
+          }),
+          render: {
+            id: render.id,
+            url: fileUrl(render.fileId),
+            rawUrl: rawFile ? fileUrl(rawFile.id) : null,
+            model: render.model,
+            costRub: render.costRub,
+            createdAt: render.createdAt,
+            meta: render.metaJson,
+          },
+        };
+      }),
+      jobs: full.aiJobs.map((job) => ({
+        id: job.id,
+        status: job.status,
+        attempts: job.attempts,
+        error: job.error,
+        payload: job.payloadJson,
+        result: job.resultJson,
+        createdAt: job.createdAt,
+        finishedAt: job.finishedAt,
+      })),
+    });
   } catch (error) {
     next(error);
   }
